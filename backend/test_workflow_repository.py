@@ -14,7 +14,8 @@ import sys
 import logging
 from bson import ObjectId
 
-from app.database import get_database, close_database_connection
+from app.config import settings
+from app.database import get_mongo_client, close_database_connection
 from app.models.workflow import (
     WorkflowCreate,
     WorkflowStep,
@@ -36,12 +37,15 @@ def run_tests():
     print("RUNNING PHASE 2.2 STEP 2: WORKFLOW REPOSITORY & INDEX TESTS")
     print("=" * 65)
 
-    db = get_database()
-    if db is None:
+    client = get_mongo_client()
+    if client is None:
         print("[FATAL] Could not connect to MongoDB Atlas.")
         sys.exit(1)
 
-    print(f"Connected to database: '{db.name}'")
+    test_db_name = f"{settings.DATABASE_NAME}_test"
+    db = client[test_db_name]
+
+    print(f"Connected to isolated test database: '{db.name}'")
     total_passed = 0
     total_failed = 0
 
@@ -248,9 +252,11 @@ def run_tests():
 
     finally:
         # Guarantee cleanup in case any assertion threw early
-        if wf_1_id or wf_2_id:
-            repo.collection.delete_many({"name": {"$in": [test_wf_name_1, test_wf_name_2]}})
-            print("\n[CLEANUP] Purged any remaining test records.")
+        try:
+            db["workflows"].drop()
+            print(f"\n[CLEANUP] Dropped isolated test collection '{db.name}.workflows'.")
+        except Exception as cleanup_exc:
+            print(f"\n[CLEANUP WARNING] Failed to drop test collection: {cleanup_exc}")
 
         close_database_connection()
 

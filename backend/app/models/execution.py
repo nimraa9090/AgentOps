@@ -171,10 +171,16 @@ class ExecutionBase(BaseModel):
 
     @model_validator(mode="after")
     def validate_execution_timestamps(self) -> "ExecutionBase":
-        if self.started_at and self.started_at.tzinfo is None:
-            self.started_at = self.started_at.replace(tzinfo=timezone.utc)
-        if self.completed_at and self.completed_at.tzinfo is None:
-            self.completed_at = self.completed_at.replace(tzinfo=timezone.utc)
+        if self.started_at:
+            if self.started_at.tzinfo is None:
+                self.started_at = self.started_at.replace(tzinfo=timezone.utc)
+            else:
+                self.started_at = self.started_at.astimezone(timezone.utc)
+        if self.completed_at:
+            if self.completed_at.tzinfo is None:
+                self.completed_at = self.completed_at.replace(tzinfo=timezone.utc)
+            else:
+                self.completed_at = self.completed_at.astimezone(timezone.utc)
         if self.started_at and self.completed_at:
             if self.completed_at < self.started_at:
                 raise ValueError("completed_at cannot be earlier than started_at")
@@ -226,6 +232,23 @@ class ExecutionUpdate(BaseModel):
         populate_by_name=True,
         str_strip_whitespace=True,
     )
+
+    @model_validator(mode="after")
+    def validate_update_timestamps(self) -> "ExecutionUpdate":
+        if self.started_at:
+            if self.started_at.tzinfo is None:
+                self.started_at = self.started_at.replace(tzinfo=timezone.utc)
+            else:
+                self.started_at = self.started_at.astimezone(timezone.utc)
+        if self.completed_at:
+            if self.completed_at.tzinfo is None:
+                self.completed_at = self.completed_at.replace(tzinfo=timezone.utc)
+            else:
+                self.completed_at = self.completed_at.astimezone(timezone.utc)
+        if self.started_at and self.completed_at:
+            if self.completed_at < self.started_at:
+                raise ValueError("completed_at cannot be earlier than started_at")
+        return self
 
 
 class ExecutionInDB(TimestampedModel, ExecutionBase):

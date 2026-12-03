@@ -128,7 +128,7 @@ class ExecutionRepository:
             return ExecutionResponse.model_validate(doc)
         except PyMongoError as exc:
             logger.error("Failed to insert execution for workflow '%s': %s", execution_data.workflow_id, str(exc))
-            raise ExecutionRepositoryError(f"Database error creating execution: {str(exc)}") from exc
+            raise ExecutionRepositoryError("Database error occurred while creating execution.") from exc
 
     def get_execution_by_id(self, execution_id: str) -> Optional[ExecutionResponse]:
         """
@@ -152,7 +152,7 @@ class ExecutionRepository:
             return ExecutionResponse.model_validate(doc)
         except PyMongoError as exc:
             logger.error("Error retrieving execution '%s': %s", execution_id, str(exc))
-            raise ExecutionRepositoryError(f"Database error retrieving execution: {str(exc)}") from exc
+            raise ExecutionRepositoryError("Database error occurred while retrieving execution.") from exc
 
     def get_all_executions(
         self,
@@ -194,7 +194,7 @@ class ExecutionRepository:
             return executions, total_count
         except PyMongoError as exc:
             logger.error("Error querying executions list: %s", str(exc))
-            raise ExecutionRepositoryError(f"Database error fetching executions: {str(exc)}") from exc
+            raise ExecutionRepositoryError("Database error occurred while fetching executions.") from exc
 
     def update_execution(
         self,
@@ -211,7 +211,11 @@ class ExecutionRepository:
         Returns:
             Updated ExecutionResponse if found, otherwise None.
         """
-        query = self._build_id_query(execution_id)
+        try:
+            query = self._build_id_query(execution_id)
+        except InvalidExecutionIdError:
+            return None
+
         update_data = execution_update.model_dump(by_alias=True, exclude_unset=True)
 
         if not update_data:
@@ -230,7 +234,7 @@ class ExecutionRepository:
             return ExecutionResponse.model_validate(updated_doc)
         except PyMongoError as exc:
             logger.error("Error updating execution '%s': %s", execution_id, str(exc))
-            raise ExecutionRepositoryError(f"Database error updating execution: {str(exc)}") from exc
+            raise ExecutionRepositoryError("Database error occurred while updating execution.") from exc
 
     def delete_execution(self, execution_id: str) -> bool:
         """
@@ -252,4 +256,4 @@ class ExecutionRepository:
             return result.deleted_count > 0
         except PyMongoError as exc:
             logger.error("Error deleting execution '%s': %s", execution_id, str(exc))
-            raise ExecutionRepositoryError(f"Database error deleting execution: {str(exc)}") from exc
+            raise ExecutionRepositoryError("Database error occurred while deleting execution.") from exc

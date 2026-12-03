@@ -217,8 +217,32 @@ def run_tests():
         )
         assert_test(update_failed.status == ExecutionStatus.FAILED, "ExecutionUpdate: status updated to 'failed'")
         assert_test(update_failed.error == "Subsea communications packet timed out at 10,920m", "ExecutionUpdate: error recorded")
+
+        # Naive datetime input -> normalized to UTC
+        naive_start = datetime(2026, 1, 15, 12, 0, 0)
+        naive_end = datetime(2026, 1, 15, 12, 5, 0)
+        update_naive = ExecutionUpdate(startedAt=naive_start, completedAt=naive_end)
+        assert_test(update_naive.started_at.tzinfo == timezone.utc, "ExecutionUpdate: naive started_at normalized to UTC")
+        assert_test(update_naive.completed_at.tzinfo == timezone.utc, "ExecutionUpdate: naive completed_at normalized to UTC")
+
+        # Timezone-aware non-UTC input -> normalized to UTC
+        tz_plus_5 = timezone(timedelta(hours=5))
+        aware_start = datetime(2026, 1, 15, 17, 0, 0, tzinfo=tz_plus_5)
+        update_aware = ExecutionUpdate(startedAt=aware_start)
+        assert_test(update_aware.started_at.tzinfo == timezone.utc, "ExecutionUpdate: aware started_at normalized to UTC")
+        assert_test(update_aware.started_at.hour == 12, "ExecutionUpdate: aware started_at converted to UTC hour")
     except Exception as e:
         assert_test(False, "ExecutionUpdate Validation", str(e))
+
+    # ExecutionUpdate: invalid timestamp ordering (completed_at < started_at)
+    try:
+        ExecutionUpdate(
+            startedAt=start_time,
+            completedAt=start_time - timedelta(seconds=1),
+        )
+        assert_test(False, "ExecutionUpdate: completed_at < started_at should fail")
+    except ValidationError:
+        assert_test(True, "ExecutionUpdate: completed_at < started_at rejected")
 
     # ----------------------------------------------------
     # TEST 7: Serialization & MongoDB ObjectId Mapping

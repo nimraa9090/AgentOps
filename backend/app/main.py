@@ -16,6 +16,7 @@ from app.repositories.execution_repository import init_execution_indexes
 from app.routes.health import router as health_router
 from app.routes.agents import router as agents_router
 from app.routes.workflows import router as workflows_router
+from app.routes.executions import router as executions_router
 
 # Setup safe structured logging
 logging.basicConfig(
@@ -86,6 +87,7 @@ app.add_middleware(
 app.include_router(health_router, prefix="/api/v1")
 app.include_router(agents_router, prefix="/api/v1")
 app.include_router(workflows_router, prefix="/api/v1")
+app.include_router(executions_router, prefix="/api/v1")
 
 
 @app.get(

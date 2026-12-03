@@ -14,7 +14,8 @@ import logging
 from datetime import datetime, timezone, timedelta
 from bson import ObjectId
 
-from app.database import get_database, close_database_connection
+from app.config import settings
+from app.database import get_mongo_client, close_database_connection
 from app.models.common import now_utc
 from app.models.execution import (
     ExecutionCreate,
@@ -37,12 +38,15 @@ def run_tests():
     print("RUNNING PHASE 2.3 STEP 2: EXECUTION REPOSITORY & INDEX TESTS")
     print("=" * 65)
 
-    db = get_database()
-    if db is None:
+    client = get_mongo_client()
+    if client is None:
         print("[FATAL] Could not connect to MongoDB Atlas.")
         sys.exit(1)
 
-    print(f"Connected to database: '{db.name}'")
+    test_db_name = f"{settings.DATABASE_NAME}_test"
+    db = client[test_db_name]
+
+    print(f"Connected to isolated test database: '{db.name}'")
     total_passed = 0
     total_failed = 0
 
@@ -198,6 +202,16 @@ def run_tests():
         non_existent_update = repo.update_execution("000000000000000000000000", ExecutionUpdate(status=ExecutionStatus.CANCELLED))
         assert_test(non_existent_update is None, "Update: Updating non-existent execution returns None")
 
+        # Updating with malformed / empty / whitespace IDs
+        malformed_empty_update = repo.update_execution("", ExecutionUpdate(status=ExecutionStatus.CANCELLED))
+        assert_test(malformed_empty_update is None, "Update: Empty string ID returns None safely")
+
+        malformed_ws_update = repo.update_execution("   ", ExecutionUpdate(status=ExecutionStatus.CANCELLED))
+        assert_test(malformed_ws_update is None, "Update: Whitespace ID returns None safely")
+
+        malformed_str_update = repo.update_execution("invalid-id-xyz-not-an-id", ExecutionUpdate(status=ExecutionStatus.CANCELLED))
+        assert_test(malformed_str_update is None, "Update: Non-matching string ID returns None safely")
+
         # ----------------------------------------------------
         # 5. TEST PAGINATION & FILTERING (get_all_executions)
         # ----------------------------------------------------
@@ -256,9 +270,11 @@ def run_tests():
 
     finally:
         # Guarantee cleanup in case any assertion threw early
-        if exec_1_id or exec_2_id or exec_3_id:
-            repo.collection.delete_many({"workflowId": {"$in": [test_wf_id_1, test_wf_id_2]}})
-            print("\n[CLEANUP] Purged any remaining test records.")
+        try:
+            db["executions"].drop()
+            print(f"\n[CLEANUP] Dropped isolated test collection '{db.name}.executions'.")
+        except Exception as cleanup_exc:
+            print(f"\n[CLEANUP WARNING] Failed to drop test collection: {cleanup_exc}")
 
         close_database_connection()
 
