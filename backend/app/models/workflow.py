@@ -28,6 +28,56 @@ class WorkflowStatus(str, Enum):
     FAILED = "failed"
 
 
+class ConditionOperator(str, Enum):
+    """Supported safe comparison operators for conditional workflow routing."""
+    EQUALS = "equals"
+    NOT_EQUALS = "not_equals"
+    CONTAINS = "contains"
+    GREATER_THAN = "greater_than"
+    LESS_THAN = "less_than"
+    EXISTS = "exists"
+    TRUTHY = "truthy"
+
+
+class TransitionCondition(BaseModel):
+    """Declarative condition evaluated against ExecutionGraphState or step output."""
+    field: str = Field(
+        ...,
+        min_length=1,
+        max_length=200,
+        description=(
+            "Field path to evaluate. Unqualified paths (e.g. 'status') resolve against "
+            "the current step's output; qualified paths (e.g. 'step_outputs.step-1.status' "
+            "or 'parameters.mode') resolve against ExecutionGraphState."
+        ),
+    )
+    operator: ConditionOperator = Field(
+        default=ConditionOperator.EQUALS,
+        description="Safe comparison operator to apply",
+    )
+    value: Optional[Any] = Field(
+        default=None,
+        description="Expected value for comparison (unused for 'exists' and 'truthy')",
+    )
+
+    model_config = ConfigDict(populate_by_name=True, str_strip_whitespace=True)
+
+
+class WorkflowTransition(BaseModel):
+    """Explicit conditional or fallback transition from one workflow step to another."""
+    target_step_id: Optional[str] = Field(
+        default=None,
+        alias="targetStepId",
+        description="Destination step_id, or None/'END' to terminate the workflow",
+    )
+    condition: Optional[TransitionCondition] = Field(
+        default=None,
+        description="Optional condition; if None, acts as an unconditional transition",
+    )
+
+    model_config = ConfigDict(populate_by_name=True, str_strip_whitespace=True)
+
+
 class WorkflowStep(BaseModel):
     """
     Represents an atomic execution step within a multi-agent workflow.
@@ -67,6 +117,15 @@ class WorkflowStep(BaseModel):
     config: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Optional dictionary for step-specific runtime configuration and parameters",
+    )
+    transitions: List[WorkflowTransition] = Field(
+        default_factory=list,
+        description="Optional conditional transitions evaluated after this step completes",
+    )
+    default_next_step_id: Optional[str] = Field(
+        default=None,
+        alias="defaultNextStepId",
+        description="Optional fallback step_id if no transition condition matches",
     )
 
     model_config = ConfigDict(
