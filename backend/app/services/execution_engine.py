@@ -31,7 +31,17 @@ from app.repositories.workflow_repository import (
     WorkflowRepository,
     WorkflowRepositoryError,
 )
-from app.services.llm_provider import BaseLLMProvider, LLMMessage, LLMRequest
+from app.services.langgraph_orchestrator import (
+    LangGraphOrchestrator,
+    RetryableStepError,
+)
+from app.services.llm_provider import (
+    BaseLLMProvider,
+    LLMMessage,
+    LLMRateLimitError,
+    LLMRequest,
+    LLMTimeoutError,
+)
 
 logger = logging.getLogger("agentops.services.execution_engine")
 
@@ -93,12 +103,16 @@ class ExecutionEngine:
         step_executor: Optional[StepExecutor] = None,
         agent_repo: Optional[AgentRepository] = None,
         llm_provider: Optional[BaseLLMProvider] = None,
+        max_hops: int = 100,
+        max_retries: int = 0,
     ):
         self.workflow_repo = workflow_repo
         self.execution_repo = execution_repo
         self.agent_repo = agent_repo
         self.llm_provider = llm_provider
         self.step_executor = step_executor or self._execute_step
+        self.max_hops = max_hops
+        self.max_retries = max_retries
 
     @staticmethod
     def _is_llm_step(step: WorkflowStep) -> bool:
@@ -236,54 +250,113 @@ class ExecutionEngine:
             logger.error("Failed to mark execution '%s' as running: %s", execution.id, str(exc))
             raise ExecutionEngineError("Database error occurred while starting execution.") from exc
 
-        previous_outputs: Dict[str, Any] = {}
+        step_state_map: Dict[str, ExecutionStep] = {
+            s.step_id: s for s in execution_steps
+        }
 
-        for idx, step in enumerate(sorted_steps):
-            step_state = execution_steps[idx]
+        def _tracked_step_executor(
+            step: WorkflowStep,
+            step_parameters: Optional[Dict[str, Any]],
+            previous_outputs: Dict[str, Any],
+        ) -> Dict[str, Any]:
+            nonlocal execution
+            step_state = step_state_map[step.step_id]
             step_state.status = ExecutionStatus.RUNNING
-            step_state.started_at = now_utc()
-            step_state.input_data = parameters
+            step_state.started_at = step_state.started_at or now_utc()
+            step_state.input_data = step_parameters
 
             try:
-                output = self.step_executor(step, parameters, previous_outputs)
-                step_state.status = ExecutionStatus.COMPLETED
-                step_state.completed_at = now_utc()
-                step_state.output_data = output
-                previous_outputs[step.step_id] = output
-
-                updated = self.execution_repo.update_execution(
-                    execution.id,
-                    ExecutionUpdate(steps=execution_steps),
-                )
-                if updated is not None:
-                    execution = updated
-            except ExecutionRepositoryError as exc:
-                logger.error("Repository error updating step '%s' in execution '%s': %s", step.step_id, execution.id, str(exc))
-                raise ExecutionEngineError("Database error occurred while recording step progress.") from exc
+                output = self.step_executor(step, step_parameters, previous_outputs)
             except Exception as exc:
-                error_message = f"Step '{step.step_id}' failed: {str(exc)}"
-                logger.warning("Execution '%s' failed at step '%s': %s", execution.id, step.step_id, str(exc))
                 step_state.status = ExecutionStatus.FAILED
                 step_state.completed_at = now_utc()
                 step_state.error = str(exc)
+                raise
 
-                try:
-                    failed_exec = self.execution_repo.update_execution(
-                        execution.id,
-                        ExecutionUpdate(
-                            status=ExecutionStatus.FAILED,
-                            completed_at=now_utc(),
-                            steps=execution_steps,
-                            error=error_message,
-                        ),
-                    )
-                    if failed_exec is not None:
-                        return failed_exec
-                except ExecutionRepositoryError as repo_exc:
-                    logger.error("Failed to mark execution '%s' as failed: %s", execution.id, str(repo_exc))
-                    raise ExecutionEngineError("Database error occurred while recording execution failure.") from repo_exc
+            step_state.status = ExecutionStatus.COMPLETED
+            step_state.completed_at = now_utc()
+            step_state.output_data = output
+            step_state.error = None
 
-                return execution
+            try:
+                updated_step_exec = self.execution_repo.update_execution(
+                    execution.id,
+                    ExecutionUpdate(steps=execution_steps),
+                )
+                if updated_step_exec is not None:
+                    execution = updated_step_exec
+            except ExecutionRepositoryError as exc:
+                logger.error(
+                    "Repository error updating step '%s' in execution '%s': %s",
+                    step.step_id,
+                    execution.id,
+                    str(exc),
+                )
+                raise ExecutionEngineError(
+                    "Database error occurred while recording step progress."
+                ) from exc
+
+            return output
+
+        try:
+            orchestrator = LangGraphOrchestrator(
+                steps=sorted_steps,
+                step_executor=_tracked_step_executor,
+                max_hops=self.max_hops,
+                max_retries=self.max_retries,
+                retryable_exceptions=(
+                    RetryableStepError,
+                    LLMRateLimitError,
+                    LLMTimeoutError,
+                ),
+            )
+            orchestrator.invoke(
+                workflow_id=workflow.id,
+                execution_id=execution.id,
+                parameters=parameters,
+            )
+        except ExecutionEngineError:
+            raise
+        except Exception as exc:
+            failed_step = next(
+                (s for s in execution_steps if s.status == ExecutionStatus.FAILED),
+                None,
+            )
+            error_message = (
+                f"Step '{failed_step.step_id}' failed: {str(exc)}"
+                if failed_step is not None
+                else str(exc)
+            )
+            logger.warning(
+                "Execution '%s' failed%s: %s",
+                execution.id,
+                f" at step '{failed_step.step_id}'" if failed_step is not None else "",
+                str(exc),
+            )
+
+            try:
+                failed_exec = self.execution_repo.update_execution(
+                    execution.id,
+                    ExecutionUpdate(
+                        status=ExecutionStatus.FAILED,
+                        completed_at=now_utc(),
+                        steps=execution_steps,
+                        error=error_message,
+                    ),
+                )
+                if failed_exec is not None:
+                    return failed_exec
+            except ExecutionRepositoryError as repo_exc:
+                logger.error(
+                    "Failed to mark execution '%s' as failed: %s",
+                    execution.id,
+                    str(repo_exc),
+                )
+                raise ExecutionEngineError(
+                    "Database error occurred while recording execution failure."
+                ) from repo_exc
+
+            return execution
 
         # All steps completed
         try:
