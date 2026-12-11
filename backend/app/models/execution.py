@@ -88,6 +88,12 @@ class ExecutionStep(BaseModel):
         default=None,
         description="Error details or traceback if step execution failed",
     )
+    retry_count: int = Field(
+        default=0,
+        ge=0,
+        alias="retryCount",
+        description="Number of retry attempts executed for this step",
+    )
 
     model_config = ConfigDict(
         populate_by_name=True,

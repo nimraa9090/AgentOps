@@ -21,6 +21,8 @@ from app.repositories.execution_repository import (
     InvalidExecutionIdError,
 )
 from app.repositories.workflow_repository import WorkflowRepository
+from app.repositories.monitoring_repository import MonitoringRepository
+from app.services.monitoring_service import MonitoringService
 from app.services.execution_engine import (
     ExecutionEngine,
     ExecutionEngineError,
@@ -66,6 +68,7 @@ def get_execution_engine() -> ExecutionEngine:
         execution_repo=ExecutionRepository(db=db),
         agent_repo=AgentRepository(db=db),
         llm_provider=OpenAIProvider(),
+        monitoring_service=MonitoringService(MonitoringRepository(db=db)),
     )
 
 

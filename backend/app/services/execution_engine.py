@@ -42,6 +42,8 @@ from app.services.llm_provider import (
     LLMRequest,
     LLMTimeoutError,
 )
+from app.models.monitoring import LogLevel
+from app.services.monitoring_service import MonitoringService, classify_error
 
 logger = logging.getLogger("agentops.services.execution_engine")
 
@@ -105,6 +107,7 @@ class ExecutionEngine:
         llm_provider: Optional[BaseLLMProvider] = None,
         max_hops: int = 100,
         max_retries: int = 0,
+        monitoring_service: Optional[MonitoringService] = None,
     ):
         self.workflow_repo = workflow_repo
         self.execution_repo = execution_repo
@@ -113,6 +116,7 @@ class ExecutionEngine:
         self.step_executor = step_executor or self._execute_step
         self.max_hops = max_hops
         self.max_retries = max_retries
+        self.monitoring_service = monitoring_service
 
     @staticmethod
     def _is_llm_step(step: WorkflowStep) -> bool:
@@ -250,6 +254,15 @@ class ExecutionEngine:
             logger.error("Failed to mark execution '%s' as running: %s", execution.id, str(exc))
             raise ExecutionEngineError("Database error occurred while starting execution.") from exc
 
+        if self.monitoring_service is not None:
+            self.monitoring_service.record_log(
+                execution_id=execution.id,
+                workflow_id=workflow.id,
+                event="execution_started",
+                message=f"Execution '{execution.id}' started for workflow '{workflow.id}' ({len(execution_steps)} steps).",
+                level=LogLevel.INFO,
+            )
+
         step_state_map: Dict[str, ExecutionStep] = {
             s.step_id: s for s in execution_steps
         }
@@ -261,6 +274,17 @@ class ExecutionEngine:
         ) -> Dict[str, Any]:
             nonlocal execution
             step_state = step_state_map[step.step_id]
+            if step_state.status == ExecutionStatus.FAILED:
+                step_state.retry_count += 1
+                if self.monitoring_service is not None:
+                    self.monitoring_service.record_log(
+                        execution_id=execution.id,
+                        workflow_id=workflow.id,
+                        step_id=step.step_id,
+                        event="step_retried",
+                        message=f"Retrying step '{step.name}' (attempt #{step_state.retry_count + 1}).",
+                        level=LogLevel.WARNING,
+                    )
             step_state.status = ExecutionStatus.RUNNING
             step_state.started_at = step_state.started_at or now_utc()
             step_state.input_data = step_parameters
@@ -271,12 +295,45 @@ class ExecutionEngine:
                 step_state.status = ExecutionStatus.FAILED
                 step_state.completed_at = now_utc()
                 step_state.error = str(exc)
+                if self.monitoring_service is not None:
+                    self.monitoring_service.record_log(
+                        execution_id=execution.id,
+                        workflow_id=workflow.id,
+                        step_id=step.step_id,
+                        event="step_failed",
+                        message=f"Step '{step.name}' failed.",
+                        level=LogLevel.ERROR,
+                        error_details=str(exc),
+                        error_category=classify_error(exc),
+                    )
                 raise
 
             step_state.status = ExecutionStatus.COMPLETED
             step_state.completed_at = now_utc()
             step_state.output_data = output
             step_state.error = None
+
+            if self.monitoring_service is not None:
+                self.monitoring_service.record_log(
+                    execution_id=execution.id,
+                    workflow_id=workflow.id,
+                    step_id=step.step_id,
+                    event="step_completed",
+                    message=f"Step '{step.name}' completed.",
+                    level=LogLevel.INFO,
+                )
+                if isinstance(output, dict) and isinstance(output.get("usage"), dict):
+                    usage = output["usage"]
+                    self.monitoring_service.record_token_usage(
+                        execution_id=execution.id,
+                        workflow_id=workflow.id,
+                        step_id=step.step_id,
+                        provider=str(output.get("provider") or "unknown"),
+                        model=str(output.get("model") or "unknown"),
+                        prompt_tokens=int(usage.get("prompt_tokens") or 0),
+                        completion_tokens=int(usage.get("completion_tokens") or 0),
+                        total_tokens=int(usage.get("total_tokens") or 0),
+                    )
 
             try:
                 updated_step_exec = self.execution_repo.update_execution(
@@ -333,6 +390,17 @@ class ExecutionEngine:
                 f" at step '{failed_step.step_id}'" if failed_step is not None else "",
                 str(exc),
             )
+            if self.monitoring_service is not None:
+                self.monitoring_service.record_log(
+                    execution_id=execution.id,
+                    workflow_id=workflow.id,
+                    step_id=failed_step.step_id if failed_step is not None else None,
+                    event="execution_failed",
+                    message=f"Execution '{execution.id}' failed.",
+                    level=LogLevel.ERROR,
+                    error_details=error_message,
+                    error_category=classify_error(exc),
+                )
 
             try:
                 failed_exec = self.execution_repo.update_execution(
@@ -368,6 +436,14 @@ class ExecutionEngine:
                     steps=execution_steps,
                 ),
             )
+            if self.monitoring_service is not None:
+                self.monitoring_service.record_log(
+                    execution_id=execution.id,
+                    workflow_id=workflow.id,
+                    event="execution_completed",
+                    message=f"Execution '{execution.id}' completed successfully.",
+                    level=LogLevel.INFO,
+                )
             return completed_exec if completed_exec is not None else execution
         except ExecutionRepositoryError as exc:
             logger.error("Failed to mark execution '%s' as completed: %s", execution.id, str(exc))
