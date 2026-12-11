@@ -14,11 +14,13 @@ from app.repositories.agent_repository import init_agent_indexes
 from app.repositories.workflow_repository import init_workflow_indexes
 from app.repositories.execution_repository import init_execution_indexes
 from app.repositories.monitoring_repository import init_monitoring_indexes
+from app.repositories.evaluation_repository import init_evaluation_indexes
 from app.routes.health import router as health_router
 from app.routes.agents import router as agents_router
 from app.routes.workflows import router as workflows_router
 from app.routes.executions import router as executions_router
 from app.routes.monitoring import router as monitoring_router
+from app.routes.evaluations import router as evaluations_router
 
 # Setup safe structured logging
 logging.basicConfig(
@@ -56,6 +58,8 @@ async def lifespan(app: FastAPI):
             logger.info("MongoDB indexes verified for 'executions' collection: %s", exec_indexes)
             mon_indexes = init_monitoring_indexes(db)
             logger.info("MongoDB indexes verified for monitoring collections: %s", mon_indexes)
+            eval_indexes = init_evaluation_indexes(db)
+            logger.info("MongoDB indexes verified for evaluation collections: %s", eval_indexes)
         else:
             logger.warning("MongoDB not configured; skipping index initialization.")
     except Exception as exc:
@@ -93,6 +97,7 @@ app.include_router(agents_router, prefix="/api/v1")
 app.include_router(workflows_router, prefix="/api/v1")
 app.include_router(executions_router, prefix="/api/v1")
 app.include_router(monitoring_router, prefix="/api/v1")
+app.include_router(evaluations_router, prefix="/api/v1")
 
 
 @app.get(

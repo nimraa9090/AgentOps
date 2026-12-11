@@ -11,6 +11,7 @@ import { RecentExecutions } from "@/components/recent-executions";
 import { SystemHealth } from "@/components/system-health";
 import { DemoBadge } from "@/components/demo-badge";
 import { MonitoringPanel } from "@/components/monitoring-panel";
+import { EvaluationPanel } from "@/components/evaluation-panel";
 import {
   OVERVIEW_METRICS,
   EXECUTION_ACTIVITY_DATA,
@@ -198,6 +199,9 @@ export default function DashboardPage() {
 
           {/* 6. Phase 4: Live Production Monitoring & Observability */}
           <MonitoringPanel />
+
+          {/* 7. Phase 5: Agent Evaluation */}
+          <EvaluationPanel />
 
           {/* Ocean Dashboard Footer */}
           <footer className="pt-8 pb-12 border-t border-cyan-950/60 text-xs font-mono text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-4">
