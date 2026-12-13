@@ -158,13 +158,13 @@ class EvaluationEngine:
                         if (
                             isinstance(raw_output, dict)
                             and not isinstance(tc.expected_output, dict)
-                            and len(raw_output) == 1
                         ):
-                            only_key = next(iter(raw_output))
-                            if only_key in ("result", "output", "response", "content", "text"):
-                                actual_output = raw_output[only_key]
-                            else:
-                                actual_output = raw_output
+                            extracted = None
+                            for key in ("response", "output", "result", "content", "text", "answer"):
+                                if key in raw_output and raw_output[key] is not None:
+                                    extracted = raw_output[key]
+                                    break
+                            actual_output = extracted if extracted is not None else raw_output
                         else:
                             actual_output = raw_output
                     else:

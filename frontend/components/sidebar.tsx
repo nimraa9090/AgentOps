@@ -16,6 +16,8 @@ import {
   Waves,
   X,
   ExternalLink,
+  Workflow,
+  FlaskConical,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -38,17 +40,19 @@ const NAV_GROUPS: { group: string; items: NavItem[] }[] = [
     group: "Command Center",
     items: [
       { id: "overview", label: "Overview Telemetry", icon: LayoutDashboard },
-      { id: "swarms", label: "Agent Swarms", icon: Bot, badge: "42 Active" },
+      { id: "swarms", label: "Agent Swarms", icon: Bot },
+      { id: "workflows", label: "Workflows", icon: Workflow },
       { id: "traces", label: "Execution Traces", icon: Route },
       { id: "sonar", label: "Sonar Analytics", icon: Activity },
+      { id: "evaluations", label: "Agent Evaluation", icon: FlaskConical },
     ],
   },
   {
     group: "Abyssal Intelligence",
     items: [
-      { id: "memory", label: "Vector Ocean RAG", icon: Layers, depthTag: "3,800m" },
-      { id: "guardrails", label: "Trench Guardrails", icon: ShieldAlert },
-      { id: "clusters", label: "Subsea Clusters", icon: Server, badge: "2 Alpha" },
+      { id: "memory", label: "Vector Ocean RAG", icon: Layers, badge: "Planned" },
+      { id: "guardrails", label: "Trench Guardrails", icon: ShieldAlert, badge: "Planned" },
+      { id: "clusters", label: "Subsea Clusters", icon: Server, badge: "Planned" },
     ],
   },
   {

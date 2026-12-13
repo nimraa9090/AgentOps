@@ -157,11 +157,28 @@ class ExecutionEngine:
         if system_prompt and system_prompt.strip():
             messages.append(LLMMessage(role="system", content=system_prompt.strip()))
 
-        user_prompt = (
-            config.get("prompt")
-            or step.description
-            or f"Execute step '{step.name}' with parameters: {json.dumps(parameters or {})}"
-        )
+        if parameters:
+            if isinstance(parameters, dict) and any(
+                k in parameters for k in ("input", "prompt", "query", "task")
+            ):
+                base_input = (
+                    parameters.get("input")
+                    or parameters.get("prompt")
+                    or parameters.get("query")
+                    or parameters.get("task")
+                )
+            else:
+                base_input = json.dumps(parameters)
+            if config.get("prompt"):
+                user_prompt = f"{config['prompt']}\n\nInput:\n{base_input}"
+            else:
+                user_prompt = str(base_input)
+        else:
+            user_prompt = (
+                config.get("prompt")
+                or step.description
+                or f"Execute step '{step.name}'."
+            )
         messages.append(LLMMessage(role="user", content=str(user_prompt)))
 
         llm_response = self.llm_provider.generate(
@@ -322,8 +339,9 @@ class ExecutionEngine:
                     message=f"Step '{step.name}' completed.",
                     level=LogLevel.INFO,
                 )
-                if isinstance(output, dict) and isinstance(output.get("usage"), dict):
-                    usage = output["usage"]
+                usage_data = output.get("usage") or output.get("tokenUsage") if isinstance(output, dict) else None
+                if isinstance(usage_data, dict):
+                    usage = usage_data
                     self.monitoring_service.record_token_usage(
                         execution_id=execution.id,
                         workflow_id=workflow.id,

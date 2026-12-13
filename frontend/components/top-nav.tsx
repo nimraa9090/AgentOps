@@ -23,6 +23,7 @@ interface TopNavProps {
   onSearchChange: (query: string) => void;
   onRefresh: () => void;
   isRefreshing: boolean;
+  demoMode?: boolean;
 }
 
 const TIME_RANGES = [
@@ -40,6 +41,7 @@ export function TopNav({
   onSearchChange,
   onRefresh,
   isRefreshing,
+  demoMode = false,
 }: TopNavProps) {
   const [showNotifications, setShowNotifications] = useState(false);
   const [depthDropdownOpen, setDepthDropdownOpen] = useState(false);
@@ -99,10 +101,12 @@ export function TopNav({
 
       {/* Right Controls */}
       <div className="flex items-center gap-2 sm:gap-3">
-        {/* Demo Telemetry Badge */}
-        <div className="hidden xl:block">
-          <DemoBadge />
-        </div>
+        {/* Demo Telemetry Badge (only shown in Demo Mode) */}
+        {demoMode && (
+          <div className="hidden xl:block">
+            <DemoBadge />
+          </div>
+        )}
 
         {/* Depth Selector Dropdown */}
         <div className="relative">
