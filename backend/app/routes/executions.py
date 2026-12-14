@@ -29,7 +29,7 @@ from app.services.execution_engine import (
     InvalidWorkflowError,
     WorkflowNotFoundError,
 )
-from app.services.llm_provider import OpenAIProvider
+from app.services.llm_provider import get_llm_provider
 
 logger = logging.getLogger("agentops.routes.executions")
 
@@ -67,7 +67,7 @@ def get_execution_engine() -> ExecutionEngine:
         workflow_repo=WorkflowRepository(db=db),
         execution_repo=ExecutionRepository(db=db),
         agent_repo=AgentRepository(db=db),
-        llm_provider=OpenAIProvider(),
+        llm_provider=get_llm_provider(),
         monitoring_service=MonitoringService(MonitoringRepository(db=db)),
     )
 

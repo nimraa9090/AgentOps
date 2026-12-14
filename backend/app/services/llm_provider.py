@@ -187,3 +187,131 @@ class OpenAIProvider(BaseLLMProvider):
             usage=usage,
             latency_ms=latency_ms,
         )
+
+
+class GeminiProvider(BaseLLMProvider):
+    """
+    Google Gemini provider using the official google-genai Python SDK
+    and environment-configured credentials.
+    """
+
+    provider_name: str = "gemini"
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        default_model: Optional[str] = None,
+        timeout_seconds: Optional[float] = None,
+    ):
+        self._api_key = api_key if api_key is not None else settings.GEMINI_API_KEY
+        self._default_model = default_model or settings.GEMINI_MODEL
+        self._timeout_seconds = timeout_seconds or settings.LLM_REQUEST_TIMEOUT_SECONDS
+
+    def generate(self, request: LLMRequest) -> LLMResponse:
+        if not self._api_key or not self._api_key.strip():
+            raise LLMMissingCredentialsError(
+                "LLM API credentials are not configured for provider 'gemini'."
+            )
+
+        try:
+            from google import genai
+            from google.genai import errors as genai_errors
+            from google.genai import types as genai_types
+        except ImportError as exc:
+            raise LLMProviderError(
+                "google-genai SDK is not installed. Install with: pip install 'google-genai>=1.0.0,<3.0.0'"
+            ) from exc
+
+        model = request.model or self._default_model
+        timeout = request.timeout_seconds or self._timeout_seconds
+
+        system_parts: List[str] = []
+        contents: List[object] = []
+        for msg in request.messages:
+            if msg.role == "system":
+                system_parts.append(msg.content)
+            else:
+                role = "model" if msg.role == "assistant" else "user"
+                contents.append(
+                    genai_types.Content(
+                        role=role,
+                        parts=[genai_types.Part.from_text(text=msg.content)],
+                    )
+                )
+
+        config_kwargs = {
+            "temperature": request.temperature,
+            "max_output_tokens": request.max_tokens,
+            "http_options": genai_types.HttpOptions(timeout=int(timeout * 1000)),
+        }
+        if system_parts:
+            config_kwargs["system_instruction"] = "\n\n".join(system_parts)
+
+        config = genai_types.GenerateContentConfig(**config_kwargs)
+
+        start = time.perf_counter()
+        try:
+            client = genai.Client(api_key=self._api_key.strip())
+            response = client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except genai_errors.APIError as exc:
+            status_code = getattr(exc, "code", None)
+            api_message = getattr(exc, "message", None) or str(exc)
+            logger.warning(
+                "Gemini provider API error: status=%s, model=%s, message=%s",
+                status_code,
+                model,
+                api_message,
+            )
+            if status_code == 429:
+                raise LLMRateLimitError("LLM provider rate limit exceeded.") from exc
+            if status_code in (401, 403):
+                raise LLMProviderError("LLM provider authentication failed.") from exc
+            if status_code in (408, 504):
+                raise LLMTimeoutError("LLM provider request timed out.") from exc
+            raise LLMProviderError(
+                f"LLM provider request failed with status {status_code}: {api_message}"
+            ) from exc
+        except (TimeoutError, socket.timeout) as exc:
+            logger.warning("Gemini provider request timed out after %.2fs", timeout)
+            raise LLMTimeoutError("LLM provider request timed out.") from exc
+        except Exception as exc:
+            logger.warning("Gemini provider connection/execution error: %s", type(exc).__name__)
+            raise LLMProviderError("Failed to connect to LLM provider.") from exc
+
+        latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+
+        content = getattr(response, "text", None)
+        if not isinstance(content, str) or not content:
+            logger.warning("Gemini provider returned invalid/empty response text.")
+            raise LLMInvalidResponseError("LLM provider returned an invalid response.")
+
+        usage: Optional[LLMTokenUsage] = None
+        usage_meta = getattr(response, "usage_metadata", None)
+        if usage_meta is not None:
+            usage = LLMTokenUsage(
+                prompt_tokens=int(getattr(usage_meta, "prompt_token_count", 0) or 0),
+                completion_tokens=int(getattr(usage_meta, "candidates_token_count", 0) or 0),
+                total_tokens=int(getattr(usage_meta, "total_token_count", 0) or 0),
+            )
+
+        return LLMResponse(
+            provider=self.provider_name,
+            model=model,
+            content=content,
+            usage=usage,
+            latency_ms=latency_ms,
+        )
+
+
+def get_llm_provider(provider_name: Optional[str] = None) -> BaseLLMProvider:
+    """Factory returning the configured LLM provider (defaults to OpenAI)."""
+    selected = (provider_name or settings.LLM_PROVIDER or "openai").strip().lower()
+    if selected == "gemini":
+        return GeminiProvider()
+    if selected == "openai":
+        return OpenAIProvider()
+    raise LLMProviderError(f"Unsupported LLM provider: '{selected}'.")

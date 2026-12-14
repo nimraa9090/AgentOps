@@ -48,9 +48,12 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
     # LLM Provider Configuration
+    LLM_PROVIDER: str = "openai"
     OPENAI_API_KEY: Optional[str] = Field(default=None)
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
     LLM_DEFAULT_MODEL: str = "gpt-4o-mini"
+    GEMINI_API_KEY: Optional[str] = Field(default=None)
+    GEMINI_MODEL: str = "gemini-2.5-flash"
     LLM_REQUEST_TIMEOUT_SECONDS: float = 30.0
 
     @field_validator("CORS_ORIGINS", mode="before")

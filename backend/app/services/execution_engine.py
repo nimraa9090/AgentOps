@@ -12,6 +12,7 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
+from app.config import settings
 from app.models.common import now_utc
 from app.models.execution import (
     ExecutionCreate,
@@ -152,6 +153,10 @@ class ExecutionEngine:
                 temperature = config.get("temperature", agent.temperature)
                 max_tokens = config.get("max_tokens", agent.max_tokens)
                 system_prompt = system_prompt or agent.system_prompt
+
+        if getattr(self.llm_provider, "provider_name", None) == "gemini":
+            if not model or not str(model).strip().lower().startswith("gemini-"):
+                model = settings.GEMINI_MODEL
 
         messages: List[LLMMessage] = []
         if system_prompt and system_prompt.strip():

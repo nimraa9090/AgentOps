@@ -19,6 +19,7 @@ from app.services.llm_provider import (
     LLMRequest,
     LLMTimeoutError,
     OpenAIProvider,
+    get_llm_provider,
 )
 from app.services.scoring_engine import normalize_text
 
@@ -29,7 +30,7 @@ class LLMJudge:
     """Evaluates agent/workflow outputs against expected outputs and rubric criteria."""
 
     def __init__(self, llm_provider: Optional[BaseLLMProvider] = None):
-        self._provider = llm_provider or OpenAIProvider()
+        self._provider = llm_provider or get_llm_provider()
 
     def evaluate(
         self,
