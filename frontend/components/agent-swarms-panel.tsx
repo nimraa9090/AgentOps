@@ -17,10 +17,13 @@ import {
 import {
   AgentRecord,
   AgentStatus,
+  LLMProviderInfo,
   listAgents,
   createAgent,
   updateAgent,
   deleteAgent,
+  fetchLLMProviders,
+  fetchLLMModels,
 } from "@/lib/agentops-api";
 
 interface AgentSwarmsPanelProps {
@@ -46,7 +49,11 @@ export function AgentSwarmsPanel({ searchQuery = "" }: AgentSwarmsPanelProps) {
   // Form fields
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
-  const [model, setModel] = useState("gpt-4o-mini");
+  const [provider, setProvider] = useState("gemini");
+  const [model, setModel] = useState("gemini-2.5-flash");
+  const [providers, setProviders] = useState<LLMProviderInfo[]>([]);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
   const [status, setStatus] = useState<AgentStatus>("idle");
   const [currentTask, setCurrentTask] = useState("Standby");
   const [depthMeters, setDepthMeters] = useState<number>(200);
@@ -66,13 +73,48 @@ export function AgentSwarmsPanel({ searchQuery = "" }: AgentSwarmsPanelProps) {
 
   useEffect(() => {
     loadAgents();
+    fetchLLMProviders()
+      .then((res) => {
+        setProviders(res.providers || []);
+        if (res.defaultProvider) {
+          setProvider(res.defaultProvider);
+        }
+      })
+      .catch(() => {});
   }, [loadAgents]);
+
+  useEffect(() => {
+    if (!modalOpen || !provider) return;
+    let cancelled = false;
+    setLoadingModels(true);
+    fetchLLMModels(provider)
+      .then((res) => {
+        if (cancelled) return;
+        const models = res.models || [];
+        setAvailableModels(models);
+        if (models.length > 0 && !models.includes(model) && !editingAgent) {
+          setModel(models[0]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableModels([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingModels(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modalOpen, provider, editingAgent]);
 
   const openCreateModal = () => {
     setEditingAgent(null);
     setName("");
     setRole("");
-    setModel("gpt-4o-mini");
+    const defaultProv = providers.find((p) => p.configured)?.id || provider || "gemini";
+    setProvider(defaultProv);
+    const provInfo = providers.find((p) => p.id === defaultProv);
+    setModel(provInfo?.defaultModel || "gemini-2.5-flash");
     setStatus("idle");
     setCurrentTask("Standby");
     setDepthMeters(200);
@@ -84,6 +126,7 @@ export function AgentSwarmsPanel({ searchQuery = "" }: AgentSwarmsPanelProps) {
     setEditingAgent(agent);
     setName(agent.name);
     setRole(agent.role);
+    setProvider(agent.provider || (agent.model.startsWith("gemini-") ? "gemini" : "freeai"));
     setModel(agent.model);
     setStatus(agent.status);
     setCurrentTask(agent.currentTask || "Standby");
@@ -106,6 +149,7 @@ export function AgentSwarmsPanel({ searchQuery = "" }: AgentSwarmsPanelProps) {
         const updated = await updateAgent(editingAgent.id, {
           name: name.trim(),
           role: role.trim(),
+          provider: provider.trim() || null,
           model: model.trim(),
           status,
           currentTask: currentTask.trim() || "Standby",
@@ -116,6 +160,7 @@ export function AgentSwarmsPanel({ searchQuery = "" }: AgentSwarmsPanelProps) {
         const created = await createAgent({
           name: name.trim(),
           role: role.trim(),
+          provider: provider.trim() || null,
           model: model.trim(),
           status,
           currentTask: currentTask.trim() || "Standby",
@@ -316,15 +361,65 @@ export function AgentSwarmsPanel({ searchQuery = "" }: AgentSwarmsPanelProps) {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 mb-1">Model *</label>
+                  <label className="block text-slate-300 mb-1">Provider *</label>
+                  <select
+                    value={provider}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setProvider(next);
+                      const info = providers.find((p) => p.id === next);
+                      if (info?.defaultModel) {
+                        setModel(info.defaultModel);
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-lg bg-[#030816] border border-cyan-500/25 text-white focus:outline-none focus:border-cyan-400"
+                  >
+                    {(providers.length > 0
+                      ? providers
+                      : [
+                          { id: "gemini", name: "Gemini", configured: true, defaultModel: "gemini-2.5-flash" },
+                          { id: "freeai", name: "FreeAI", configured: true, defaultModel: "auto/coding:free" },
+                          { id: "openai", name: "OpenAI", configured: false, defaultModel: "gpt-4o-mini" },
+                        ]
+                    ).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}{p.configured ? "" : " (unconfigured)"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1">
+                    Model * {loadingModels ? <span className="text-xs text-cyan-400">(loading...)</span> : null}
+                  </label>
+                  {availableModels.length > 0 ? (
+                    <select
+                      value={availableModels.includes(model) ? model : "__manual__"}
+                      onChange={(e) => {
+                        if (e.target.value !== "__manual__") {
+                          setModel(e.target.value);
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-lg bg-[#030816] border border-cyan-500/25 text-white focus:outline-none focus:border-cyan-400 mb-1.5"
+                    >
+                      {availableModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                      <option value="__manual__">Manual / Custom...</option>
+                    </select>
+                  ) : null}
                   <input
                     value={model}
                     onChange={(e) => setModel(e.target.value)}
-                    placeholder="gpt-4o-mini"
+                    placeholder={provider === "freeai" ? "auto/coding:free" : "gemini-2.5-flash"}
                     className="w-full px-3 py-2 rounded-lg bg-[#030816] border border-cyan-500/25 text-white focus:outline-none focus:border-cyan-400"
                     required
                   />
                 </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 mb-1">Status</label>
                   <select

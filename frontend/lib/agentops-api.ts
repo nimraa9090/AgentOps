@@ -7,6 +7,7 @@ export interface AgentRecord {
   id: string;
   name: string;
   role: string;
+  provider?: string | null;
   model: string;
   status: AgentStatus;
   codenamedDepth?: string | null;
@@ -19,6 +20,7 @@ export interface AgentRecord {
 export interface AgentCreatePayload {
   name: string;
   role: string;
+  provider?: string | null;
   model: string;
   status?: AgentStatus;
   currentTask?: string;
@@ -28,10 +30,18 @@ export interface AgentCreatePayload {
 export interface AgentUpdatePayload {
   name?: string;
   role?: string;
+  provider?: string | null;
   model?: string;
   status?: AgentStatus;
   currentTask?: string;
   operationalDepthMeters?: number;
+}
+
+export interface LLMProviderInfo {
+  id: string;
+  name: string;
+  configured: boolean;
+  defaultModel: string;
 }
 
 export type WorkflowStatus = "draft" | "active" | "paused" | "completed" | "failed";
@@ -240,4 +250,22 @@ export async function deleteExecution(id: string): Promise<void> {
     method: "DELETE",
   });
   return handleResponse<void>(res);
+}
+
+// LLM Providers & Model Discovery
+export async function fetchLLMProviders(): Promise<{
+  providers: LLMProviderInfo[];
+  defaultProvider: string;
+}> {
+  const res = await fetch(`${API_BASE}/agents/providers`);
+  return handleResponse<{ providers: LLMProviderInfo[]; defaultProvider: string }>(res);
+}
+
+export async function fetchLLMModels(
+  provider: string
+): Promise<{ provider: string; models: string[] }> {
+  const res = await fetch(
+    `${API_BASE}/agents/models?provider=${encodeURIComponent(provider)}`
+  );
+  return handleResponse<{ provider: string; models: string[] }>(res);
 }

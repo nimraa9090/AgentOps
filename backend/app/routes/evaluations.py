@@ -31,6 +31,7 @@ from app.services.evaluation_engine import (
     EvaluationEngineError,
 )
 from app.services.execution_engine import ExecutionEngine
+from app.services.llm_provider import LLMProviderError, get_llm_provider
 from app.services.monitoring_service import MonitoringService
 
 logger = logging.getLogger("agentops.routes.evaluations")
@@ -54,10 +55,16 @@ def get_eval_engine(repo: EvaluationRepository = Depends(get_eval_repo)) -> Eval
     execution_repo = ExecutionRepository(db=db)
     agent_repo = AgentRepository(db=db)
     monitoring_service = MonitoringService(repo=MonitoringRepository(db=db))
+    try:
+        llm_provider = get_llm_provider()
+    except LLMProviderError as exc:
+        logger.warning("LLM provider unavailable for evaluation engine: %s", str(exc))
+        llm_provider = None
     execution_engine = ExecutionEngine(
         workflow_repo=workflow_repo,
         execution_repo=execution_repo,
         agent_repo=agent_repo,
+        llm_provider=llm_provider,
         monitoring_service=monitoring_service,
     )
     return EvaluationEngine(
