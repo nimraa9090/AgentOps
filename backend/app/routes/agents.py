@@ -7,7 +7,14 @@ import logging
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
+from app.config import settings
 from app.database import get_database
+from app.services.llm_provider import (
+    LLMProviderError,
+    OpenAIProvider,
+    get_llm_provider,
+    resolve_default_provider,
+)
 from app.models.agent import (
     AgentCreate,
     AgentResponse,
@@ -102,6 +109,75 @@ def list_agents(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to fetch agents: {str(exc)}",
+        ) from exc
+
+
+@router.get(
+    "/providers",
+    status_code=status.HTTP_200_OK,
+    summary="List LLM Providers",
+    description="Returns supported LLM providers and whether credentials are configured (without exposing secrets).",
+)
+def list_llm_providers():
+    return {
+        "providers": [
+            {
+                "id": "gemini",
+                "name": "Gemini",
+                "configured": bool(settings.GEMINI_API_KEY and settings.GEMINI_API_KEY.strip()),
+                "defaultModel": settings.GEMINI_MODEL,
+            },
+            {
+                "id": "freeai",
+                "name": "FreeAI",
+                "configured": bool(settings.FREEAI_API_KEY and settings.FREEAI_API_KEY.strip()),
+                "defaultModel": settings.FREEAI_MODEL,
+            },
+            {
+                "id": "openai",
+                "name": "OpenAI",
+                "configured": bool(settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.strip()),
+                "defaultModel": settings.LLM_DEFAULT_MODEL,
+            },
+        ],
+        "defaultProvider": resolve_default_provider(),
+    }
+
+
+@router.get(
+    "/models",
+    status_code=status.HTTP_200_OK,
+    summary="Discover LLM Models",
+    description="Dynamically lists available models for the selected LLM provider.",
+)
+def list_provider_models(
+    provider: Optional[str] = Query(default=None, description="Provider ID (gemini, freeai, openai)"),
+):
+    selected = (provider or "").strip().lower() or resolve_default_provider()
+    if not selected:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "No LLM provider is configured. Set LLM_PROVIDER and its API key "
+                "(GEMINI_API_KEY, FREEAI_API_KEY, or OPENAI_API_KEY)."
+            ),
+        )
+    try:
+        llm = get_llm_provider(selected)
+        if isinstance(llm, OpenAIProvider):
+            models = llm.list_models()
+            if selected == "freeai" and settings.FREEAI_MODEL not in models:
+                models = [settings.FREEAI_MODEL, *models]
+        elif selected == "gemini":
+            candidates = [settings.GEMINI_MODEL, "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+            models = list(dict.fromkeys(m for m in candidates if m))
+        else:
+            models = []
+        return {"provider": selected, "models": models}
+    except LLMProviderError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
         ) from exc
 
 

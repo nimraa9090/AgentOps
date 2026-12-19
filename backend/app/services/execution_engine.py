@@ -12,6 +12,7 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
+from app.config import settings
 from app.models.common import now_utc
 from app.models.execution import (
     ExecutionCreate,
@@ -136,10 +137,8 @@ class ExecutionEngine:
         if not self._is_llm_step(step):
             return default_step_executor(step, parameters, previous_outputs)
 
-        if self.llm_provider is None:
-            raise RuntimeError("LLM provider is not configured for LLM step execution.")
-
         config = step.config or {}
+        provider_name: Optional[str] = config.get("provider")
         model: Optional[str] = config.get("model")
         temperature: float = float(config.get("temperature", 0.7))
         max_tokens: int = int(config.get("max_tokens", 4096))
@@ -148,10 +147,26 @@ class ExecutionEngine:
         if step.agent_id and self.agent_repo is not None:
             agent = self.agent_repo.get_agent_by_id(step.agent_id)
             if agent is not None:
+                provider_name = provider_name or getattr(agent, "provider", None)
                 model = model or agent.model
                 temperature = config.get("temperature", agent.temperature)
                 max_tokens = config.get("max_tokens", agent.max_tokens)
                 system_prompt = system_prompt or agent.system_prompt
+
+        active_provider = self.llm_provider
+        if provider_name and provider_name.strip():
+            from app.services.llm_provider import get_llm_provider
+            active_provider = get_llm_provider(provider_name.strip())
+
+        if active_provider is None:
+            raise RuntimeError(
+                "No LLM provider is configured for LLM step execution. "
+                "Set LLM_PROVIDER and its API key, or configure a provider on the agent/step."
+            )
+
+        if getattr(active_provider, "provider_name", None) == "gemini":
+            if not model or not str(model).strip().lower().startswith("gemini-"):
+                model = settings.GEMINI_MODEL
 
         messages: List[LLMMessage] = []
         if system_prompt and system_prompt.strip():
@@ -179,9 +194,29 @@ class ExecutionEngine:
                 or step.description
                 or f"Execute step '{step.name}'."
             )
+
+        if previous_outputs:
+            context_sections: List[str] = []
+            for prev_step_id, prev_output in previous_outputs.items():
+                if isinstance(prev_output, dict):
+                    step_label = prev_output.get("name") or prev_step_id
+                    content = (
+                        prev_output.get("response")
+                        if prev_output.get("response") is not None
+                        else prev_output.get("message")
+                    )
+                    if content is None:
+                        content = json.dumps(prev_output)
+                else:
+                    step_label = prev_step_id
+                    content = str(prev_output)
+                context_sections.append(f"[{step_label} ({prev_step_id})]\n{content}")
+            previous_context = "\n\n".join(context_sections)
+            user_prompt = f"{user_prompt}\n\nPrevious Step Outputs:\n{previous_context}"
+
         messages.append(LLMMessage(role="user", content=str(user_prompt)))
 
-        llm_response = self.llm_provider.generate(
+        llm_response = active_provider.generate(
             LLMRequest(
                 messages=messages,
                 model=model,

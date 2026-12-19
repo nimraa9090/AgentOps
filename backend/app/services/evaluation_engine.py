@@ -29,6 +29,7 @@ from app.services.llm_provider import (
     LLMMessage,
     LLMRequest,
     OpenAIProvider,
+    get_llm_provider,
 )
 from app.services.scoring_engine import compute_case_scores, normalize_text
 
@@ -59,7 +60,7 @@ class EvaluationEngine:
         self.eval_repo = eval_repo
         self.execution_engine = execution_engine
         self.agent_repo = agent_repo
-        self.llm_provider = llm_provider or OpenAIProvider()
+        self.llm_provider = llm_provider or get_llm_provider()
         self.judge = judge or LLMJudge(llm_provider=self.llm_provider)
 
     def run_evaluation(self, request: EvaluationRunCreate) -> EvaluationRunResponse:

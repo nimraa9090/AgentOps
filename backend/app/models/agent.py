@@ -58,6 +58,11 @@ class AgentBase(BaseModel):
         description="Operational responsibility or specialization",
         examples=["Central Orchestrator & Task Decomposer"],
     )
+    provider: Optional[str] = Field(
+        default=None,
+        max_length=50,
+        description="Target LLM provider (e.g. 'gemini', 'freeai', 'openai')",
+    )
     model: str = Field(
         ...,
         min_length=2,
@@ -137,6 +142,7 @@ class AgentUpdate(BaseModel):
     """
     name: Optional[str] = Field(default=None, min_length=2, max_length=100)
     role: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    provider: Optional[str] = Field(default=None, max_length=50)
     model: Optional[str] = Field(default=None, min_length=2, max_length=100)
     status: Optional[AgentStatus] = None
     codenamed_depth: Optional[str] = Field(default=None, alias="codenamedDepth")
@@ -206,6 +212,7 @@ class AgentResponse(TimestampedModel):
     name: str = Field(description="Display name of the agent")
     codenamed_depth: str = Field(alias="codenamedDepth", description="Codenamed depth zone")
     role: str = Field(description="Operational role of the agent")
+    provider: Optional[str] = Field(default=None, description="LLM provider identifier")
     model: str = Field(description="LLM model identifier")
     status: AgentStatus = Field(description="Agent lifecycle status")
     current_task: str = Field(alias="currentTask", description="Current running task description")
